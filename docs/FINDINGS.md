@@ -42,7 +42,12 @@ drift as upstream merges land.
   7. PowerShell unwraps a single-match pipeline to a scalar string —
      force `@(...)` when collecting release files.
 
-### v1.6 — SignatureScanner (run #9, 2026-12-16, in progress at writing)
+### v1.6 — SignatureScanner (run #9, 2026-12-16)
+
+- Published: <https://github.com/testednation/EfiGuard/releases/tag/v1.6>
+  Run #9 succeeded (4m 36s). Release files: `EfiGuardDxe.efi`,
+  `Loader.efi`, `EfiDSEFix.exe`, `SignatureScanner.exe`,
+  `SHA256SUMS.txt`. Windows build checked: Insider **26320.10270**.
 
 - Adds `tools/SignatureScanner/SignatureScanner.cpp`: report-only C++
   tool that parses the `Sig...[]` arrays from `Patch*.c` and reports
@@ -53,8 +58,15 @@ drift as upstream merges land.
   `SignatureScanner.exe` in the release, and appends the Markdown scan
   table to the release notes — so every release states plainly whether
   signatures were actually checked or unchecked.
-- Run #9 job 1 already confirmed the scanner step works; samples were
-  again absent for 26320.10270, so all 8 report "unchecked (no sample)".
+- The v1.6 release notes carry the scan table; samples were again
+  absent for 26320.10270, so all 8 report "unchecked (no sample)".
+
+### v1.7 — release packaging (2026-12-16)
+
+- `Loader.efi` now ships renamed as **`boot64.efi`** in releases.
+- Every release also ships **`EfiGuard-v<version>.zip`** containing all
+  release files, alongside the individual assets. Both are workflow
+  defaults from v1.7 on.
 
 ### Standing rules
 
