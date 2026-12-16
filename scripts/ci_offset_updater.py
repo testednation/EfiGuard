@@ -364,7 +364,36 @@ def uup_find_build(target_build: str) -> dict | None:
     if not candidates:
         warn(f"UUP dump: no amd64 build found for {target_build or 'Server/Insider search'}")
         return None
-    candidates.sort(key=lambda b: b.get("created", 0), reverse=True)
+    # Dedupe (the Server and Insider searches can return the same build) and
+    # sort newest first. "created" may be null, a number, or a date string
+    # depending on the UUP dump API response, so normalise before comparing.
+    seen: set[str] = set()
+    unique: list[dict] = []
+    for build in candidates:
+        key = str(build.get("uuid") or build.get("build") or id(build))
+        if key not in seen:
+            seen.add(key)
+            unique.append(build)
+
+    def created_key(build: dict) -> float:
+        created = build.get("created")
+        if isinstance(created, (int, float)):
+            return float(created)
+        if isinstance(created, str):
+            try:
+                return float(created)
+            except ValueError:
+                pass
+            try:
+                from datetime import datetime
+                return datetime.fromisoformat(
+                    created.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                return 0.0
+        return 0.0
+
+    unique.sort(key=created_key, reverse=True)
+    candidates = unique
     chosen = candidates[0]
     log(f"UUP dump: using {chosen.get('title')} (build {chosen.get('build')}, "
         f"uuid {chosen.get('uuid')})")
@@ -682,7 +711,13 @@ def main() -> int:
     SYMBOLS_DIR.mkdir(exist_ok=True)
     target_build = os.environ.get("TARGET_BUILD", "").strip()
 
-    windows_build = fetch_samples_from_uup(target_build)
+    # UUP fetching is best-effort: an API shape change or network failure
+    # must not kill the whole check when local samples may still be usable.
+    try:
+        windows_build = fetch_samples_from_uup(target_build)
+    except Exception as exc:  # noqa: BLE001 - deliberate broad guard
+        warn(f"UUP sample fetch failed ({exc!r}); continuing with local samples")
+        windows_build = None
 
     samples = {name: SAMPLES_DIR / name for name in TARGET_BINARIES
                if (SAMPLES_DIR / name).exists()}
