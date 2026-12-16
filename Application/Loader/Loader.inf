@@ -3,7 +3,7 @@
   BASE_NAME                      = Loader
   FILE_GUID                      = FADCFFF6-E60C-4684-A241-B203D6E6686D
   MODULE_TYPE                    = UEFI_APPLICATION
-  VERSION_STRING                 = 1.5
+  VERSION_STRING                 = 1.6
 
   ENTRY_POINT                    = UefiMain
 

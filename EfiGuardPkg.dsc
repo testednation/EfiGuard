@@ -1,7 +1,7 @@
 [Defines]
   PLATFORM_NAME                  = EfiGuard
   PLATFORM_GUID                  = C5ACE17D-FD90-44F7-847C-693ED2B8BEF9
-  PLATFORM_VERSION               = 1.05
+  PLATFORM_VERSION               = 1.06
   DSC_SPECIFICATION              = 0x0001001B
   OUTPUT_DIRECTORY               = Build/EfiGuard
   SUPPORTED_ARCHITECTURES        = X64
