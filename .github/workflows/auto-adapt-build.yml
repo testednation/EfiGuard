@@ -269,9 +269,12 @@ jobs:
           # inside an EDK2 tree). Here EDK2 is cloned into edk2\ beside
           # EfiGuardPkg\, so junction the packages where the project
           # expects them; without this, Uefi/UefiMultiPhase.h is not found.
+          # Junction targets must be absolute paths (run #6 failed on the
+          # relative "edk2\$pkg" target), so resolve them first.
           foreach ($pkg in @("MdePkg", "MdeModulePkg")) {
             if (-not (Test-Path $pkg)) {
-              New-Item -ItemType Junction -Path $pkg -Target "edk2\$pkg" | Out-Null
+              $target = (Resolve-Path "edk2\$pkg").Path
+              New-Item -ItemType Junction -Path $pkg -Target $target | Out-Null
             }
           }
           msbuild EfiGuardPkg\EfiGuard.sln /p:Configuration=Release /p:Platform=x64 /m /v:m
