@@ -124,15 +124,19 @@ jobs:
           needs_build=false
           bump=false
           if [ "$UPSTREAM_MERGED" = "true" ] || [ "$SIG_CHANGED" = "true" ] \
-             || [ "$NEW_WINDOWS_BUILD" = "true" ] || [ "$FORCE_BUILD" = "true" ]; then
+             || [ "$NEW_WINDOWS_BUILD" = "true" ]; then
             needs_build=true
             bump=true
           elif [ "$version" != "1.4" ] && ! git rev-parse "v$version" >/dev/null 2>&1; then
             # A previous run bumped the version but its build/release never
-            # landed (no tag). Retry the build without bumping again.
+            # landed (no tag). Retry the build without bumping again, even
+            # on a forced manual run.
             echo "Version $version has no release tag yet; retrying build."
             needs_build=true
             bump=false
+          elif [ "$FORCE_BUILD" = "true" ]; then
+            needs_build=true
+            bump=true
           fi
           echo "needs_build=$needs_build (bump=$bump, upstream=$UPSTREAM_MERGED, signatures=$SIG_CHANGED, new_windows_build=$NEW_WINDOWS_BUILD, force=$FORCE_BUILD)"
           echo "needs_build=$needs_build" >> "$GITHUB_OUTPUT"
@@ -203,10 +207,14 @@ jobs:
       - name: Set up MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      # EDK2 BaseTools C tools build as 32-bit host binaries (Ia32 headers);
+      # with an x64 cl.exe every pointer/UINTN cast warns C4311/C4312 and
+      # /WX fails the build. The X64 target compiler is located by EDK2's
+      # tools_def and MSBuild from the VS install, not from PATH.
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: x64
+          arch: x86
 
       - name: Install NASM (EDK2 X64 assembly)
         shell: pwsh
