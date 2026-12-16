@@ -287,11 +287,14 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           $wanted = @("EfiGuardDxe.efi", "Loader.efi", "EfiDSEFix.exe")
           foreach ($name in $wanted) {
-            $candidates = @(
+            # Force an array: with exactly one match the pipeline unwraps
+            # to a scalar string and $candidates[0] is its first character
+            # (run #7 tried to copy 'D:\a\EfiGuard\EfiGuard\e').
+            $candidates = @(@(
               "edk2\Build\EfiGuard\RELEASE_$env:EDK2_TOOLCHAIN\X64\$name",
               "EfiGuardPkg\x64\Release\$name",
               "EfiGuardPkg\Application\EfiDSEFix\bin\$name"
-            ) | Where-Object { Test-Path $_ }
+            ) | Where-Object { Test-Path $_ })
             if (-not $candidates) {
               $found = Get-ChildItem -Path edk2\Build, EfiGuardPkg -Recurse -Filter $name -ErrorAction SilentlyContinue |
                        Sort-Object LastWriteTime -Descending | Select-Object -First 1
