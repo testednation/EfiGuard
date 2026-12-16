@@ -264,6 +264,16 @@ jobs:
       - name: Build EfiDSEFix.exe with MSBuild
         shell: pwsh
         run: |
+          # EfiDSEFix.vcxproj includes EDK2 headers via
+          # $(SolutionDir)../MdePkg/Include etc. (it assumes the repo sits
+          # inside an EDK2 tree). Here EDK2 is cloned into edk2\ beside
+          # EfiGuardPkg\, so junction the packages where the project
+          # expects them; without this, Uefi/UefiMultiPhase.h is not found.
+          foreach ($pkg in @("MdePkg", "MdeModulePkg")) {
+            if (-not (Test-Path $pkg)) {
+              New-Item -ItemType Junction -Path $pkg -Target "edk2\$pkg" | Out-Null
+            }
+          }
           msbuild EfiGuardPkg\EfiGuard.sln /p:Configuration=Release /p:Platform=x64 /m /v:m
           if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
 
