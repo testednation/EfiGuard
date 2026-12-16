@@ -153,9 +153,11 @@ jobs:
             printf '%s\n' "$WINDOWS_BUILD" > .ci/last_windows_build.txt
           fi
           version="$(cat VERSION)"
-          # Stage everything except downloaded samples/symbols and CI scratch.
-          git add -A -- . ':(exclude)samples' ':(exclude)symbols' \
-                         ':(exclude)ci_result.json' ':(exclude)dist'
+          # Stage everything, then unstage downloaded samples/symbols and
+          # CI scratch. (An exclude pathspec naming an ignored file makes
+          # git add exit 1, so do not use ':(exclude)ci_result.json' here.)
+          git add -A
+          git reset -q HEAD -- samples symbols ci_result.json dist || true
           if git diff --cached --quiet; then
             echo "Nothing new to commit (upstream merge commit only)."
           else
