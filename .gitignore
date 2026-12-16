@@ -27,3 +27,11 @@ Misc/
 *.suo
 *.VC.db
 *.VC.opendb
+
+# Auto-CI: downloaded Windows samples and symbols are never committed
+symbols/*.pdb
+symbols/*.pd_
+samples/*.efi
+samples/*.exe
+ci_result.json
+dist/
