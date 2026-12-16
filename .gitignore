@@ -35,3 +35,6 @@ samples/*.efi
 samples/*.exe
 ci_result.json
 dist/
+signature_scan.md
+SignatureScanner
+SignatureScanner.exe
