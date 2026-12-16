@@ -1,0 +1,304 @@
+name: Auto-adapt, build and release
+
+# Daily: merge upstream Mattiwatti/EfiGuard, check the signatures against
+# the newest Windows Server / Insider build (or TARGET_BUILD), repair any
+# broken signature, bump the version, build, and publish a GitHub Release.
+#
+# NOTE for forks: GitHub disables scheduled workflows in forks until you
+# enable Actions in the fork's Actions tab. The schedule only runs on the
+# default branch. See docs/AUTO_CI.md.
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      target_build:
+        description: "Windows build to check (e.g. 26100.34034 or a UUP dump update UUID). Empty = newest Server/Insider build."
+        required: false
+        type: string
+        default: ""
+      force_build:
+        description: "Build and release even if nothing changed (still bumps the version)."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-adapt-build
+  cancel-in-progress: false
+
+jobs:
+  track-and-adapt:
+    name: Track upstream and adapt signatures
+    runs-on: ubuntu-latest
+    outputs:
+      needs_build: ${{ steps.final.outputs.needs_build }}
+      build_tag: ${{ steps.final.outputs.build_tag }}
+      version: ${{ steps.final.outputs.version }}
+      commit_sha: ${{ steps.final.outputs.commit_sha }}
+      windows_build: ${{ steps.result.outputs.windows_build }}
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Merge upstream Mattiwatti/EfiGuard
+        id: upstream
+        run: |
+          set -euo pipefail
+          before="$(git rev-parse HEAD)"
+          if git remote get-url upstream >/dev/null 2>&1; then
+            git remote set-url upstream https://github.com/Mattiwatti/EfiGuard.git
+          else
+            git remote add upstream https://github.com/Mattiwatti/EfiGuard.git
+          fi
+          git fetch --no-tags upstream master
+          if git merge-base --is-ancestor upstream/master HEAD; then
+            echo "Already up to date with upstream/master."
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+          elif git merge --no-edit upstream/master; then
+            echo "Merged upstream/master ($(git rev-parse --short upstream/master))."
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+          else
+            git merge --abort || true
+            echo "::error::Merge of upstream/master conflicted. Resolve manually; the daily job will keep failing until then."
+            exit 1
+          fi
+          echo "head_before=$before" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies and sample extractors
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pefile capstone requests anthropic openai
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cabextract wimtools
+
+      - name: Check signatures against Windows binaries
+        env:
+          TARGET_BUILD: ${{ inputs.target_build }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+        run: python scripts/ci_offset_updater.py
+
+      - name: Read signature-check result
+        id: result
+        run: |
+          python - <<'PY'
+          import json, os
+          with open("ci_result.json", encoding="utf-8") as fh:
+              result = json.load(fh)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"changed={'true' if result['changed_files'] else 'false'}\n")
+              out.write(f"new_windows_build={'true' if result['new_windows_build'] else 'false'}\n")
+              out.write(f"windows_build={result['windows_build'] or ''}\n")
+          PY
+
+      - name: Decide whether to build (and whether to bump the version)
+        id: decide
+        env:
+          UPSTREAM_MERGED: ${{ steps.upstream.outputs.merged }}
+          SIG_CHANGED: ${{ steps.result.outputs.changed }}
+          NEW_WINDOWS_BUILD: ${{ steps.result.outputs.new_windows_build }}
+          FORCE_BUILD: ${{ inputs.force_build }}
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          needs_build=false
+          bump=false
+          if [ "$UPSTREAM_MERGED" = "true" ] || [ "$SIG_CHANGED" = "true" ] \
+             || [ "$NEW_WINDOWS_BUILD" = "true" ] || [ "$FORCE_BUILD" = "true" ]; then
+            needs_build=true
+            bump=true
+          elif [ "$version" != "1.4" ] && ! git rev-parse "v$version" >/dev/null 2>&1; then
+            # A previous run bumped the version but its build/release never
+            # landed (no tag). Retry the build without bumping again.
+            echo "Version $version has no release tag yet; retrying build."
+            needs_build=true
+            bump=false
+          fi
+          echo "needs_build=$needs_build (bump=$bump, upstream=$UPSTREAM_MERGED, signatures=$SIG_CHANGED, new_windows_build=$NEW_WINDOWS_BUILD, force=$FORCE_BUILD)"
+          echo "needs_build=$needs_build" >> "$GITHUB_OUTPUT"
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+
+      - name: Bump version, commit and push
+        if: steps.decide.outputs.needs_build == 'true'
+        env:
+          BUMP: ${{ steps.decide.outputs.bump }}
+          WINDOWS_BUILD: ${{ steps.result.outputs.windows_build }}
+        run: |
+          set -euo pipefail
+          if [ "$BUMP" = "true" ]; then
+            python scripts/bump_version.py
+          fi
+          if [ -n "$WINDOWS_BUILD" ]; then
+            mkdir -p .ci
+            printf '%s\n' "$WINDOWS_BUILD" > .ci/last_windows_build.txt
+          fi
+          version="$(cat VERSION)"
+          # Stage everything except downloaded samples/symbols and CI scratch.
+          git add -A -- . ':(exclude)samples' ':(exclude)symbols' \
+                         ':(exclude)ci_result.json' ':(exclude)dist'
+          if git diff --cached --quiet; then
+            echo "Nothing new to commit (upstream merge commit only)."
+          else
+            git commit -m "chore: auto-update to v$version [skip ci]" \
+                       -m "Upstream merge / signature adaptation / Windows build check by auto-adapt-build workflow run ${{ github.run_number }}."
+          fi
+          git push origin "HEAD:${{ github.ref_name }}"
+
+      - name: Final outputs
+        id: final
+        run: |
+          version="$(cat VERSION)"
+          echo "needs_build=${{ steps.decide.outputs.needs_build }}" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build_tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Version $version, tag v$version, commit $(git rev-parse HEAD)"
+
+  build-efi:
+    name: Build EfiGuard and publish release
+    needs: track-and-adapt
+    if: needs.track-and-adapt.outputs.needs_build == 'true'
+    runs-on: windows-latest
+    env:
+      EDK2_REF: ${{ vars.EDK2_REF || 'master' }}
+    steps:
+      # EfiGuardDxe.efi / Loader.efi are EDK2 modules: the Visual Studio
+      # solution only builds EfiDSEFix.exe by default (the .efi projects in
+      # the .sln need VisualUefi and do not link standalone). So this job
+      # builds the .efi files with EDK2 and EfiDSEFix.exe with MSBuild.
+      - name: Checkout updated fork as EfiGuardPkg
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.track-and-adapt.outputs.commit_sha }}
+          submodules: recursive
+          path: EfiGuardPkg
+
+      - name: Set up Python (EDK2 BaseTools)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install NASM (EDK2 X64 assembly)
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          "NASM_PREFIX=C:\Program Files\NASM\" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Clone EDK2
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch $env:EDK2_REF https://github.com/tianocore/edk2.git edk2
+          if ($LASTEXITCODE -ne 0) { throw "EDK2 clone failed" }
+          git -C edk2 submodule update --init --depth 1
+          if ($LASTEXITCODE -ne 0) { throw "EDK2 submodule update failed" }
+
+      - name: Detect Visual Studio toolchain tag for EDK2
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $versions = & $vswhere -all -property installationVersion
+          Write-Host "Installed VS versions: $($versions -join ', ')"
+          $tag = $null
+          foreach ($v in $versions) {
+            $major = [int]($v.Split('.')[0])
+            if ($major -ge 18) { $tag = "VS2026"; break }
+            elseif ($major -eq 17) { $tag = "VS2022" }
+            elseif ($major -eq 16 -and -not $tag) { $tag = "VS2019" }
+          }
+          if (-not $tag) { throw "No supported Visual Studio installation found" }
+          Write-Host "Using EDK2 toolchain tag $tag"
+          "EDK2_TOOLCHAIN=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build EfiGuardDxe.efi and Loader.efi with EDK2
+        shell: pwsh
+        run: |
+          $env:WORKSPACE = "$PWD\edk2"
+          $env:PACKAGES_PATH = "$PWD"
+          $env:PYTHON_COMMAND = "python"
+          Push-Location edk2
+          try {
+            cmd /c "edksetup.bat Rebuild && build -a X64 -t $env:EDK2_TOOLCHAIN -p EfiGuardPkg/EfiGuardPkg.dsc -b RELEASE"
+            if ($LASTEXITCODE -ne 0) { throw "EDK2 build failed with exit code $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Build EfiDSEFix.exe with MSBuild
+        shell: pwsh
+        run: |
+          msbuild EfiGuardPkg\EfiGuard.sln /p:Configuration=Release /p:Platform=x64 /m /v:m
+          if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
+
+      - name: Collect release files into dist
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $wanted = @("EfiGuardDxe.efi", "Loader.efi", "EfiDSEFix.exe")
+          foreach ($name in $wanted) {
+            $candidates = @(
+              "edk2\Build\EfiGuard\RELEASE_$env:EDK2_TOOLCHAIN\X64\$name",
+              "EfiGuardPkg\x64\Release\$name",
+              "EfiGuardPkg\Application\EfiDSEFix\bin\$name"
+            ) | Where-Object { Test-Path $_ }
+            if (-not $candidates) {
+              $found = Get-ChildItem -Path edk2\Build, EfiGuardPkg -Recurse -Filter $name -ErrorAction SilentlyContinue |
+                       Sort-Object LastWriteTime -Descending | Select-Object -First 1
+              if ($found) { $candidates = @($found.FullName) }
+            }
+            if (-not $candidates) { throw "Build output $name not found anywhere" }
+            Copy-Item $candidates[0] "dist\$name" -Force
+            Write-Host "dist\$name <- $($candidates[0])"
+          }
+          $hashes = Get-ChildItem dist -File | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          }
+          $hashes | Out-File -FilePath dist\SHA256SUMS.txt -Encoding ascii
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.track-and-adapt.outputs.build_tag }}
+          name: EfiGuard v${{ needs.track-and-adapt.outputs.version }} (auto-${{ github.run_number }})
+          fail_on_unmatched_files: true
+          files: dist/*
+          body: |
+            Automated build of EfiGuard **v${{ needs.track-and-adapt.outputs.version }}**.
+
+            - Upstream: merged `Mattiwatti/EfiGuard` master (see commit history)
+            - Windows build checked: `${{ needs.track-and-adapt.outputs.windows_build || 'not recorded' }}`
+            - Commit: ${{ needs.track-and-adapt.outputs.commit_sha }}
+            - Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            Files: `EfiGuardDxe.efi`, `Loader.efi`, `EfiDSEFix.exe`, `SHA256SUMS.txt`.
+            Signature adaptations, if any, are in the auto-update commit; review
+            them before booting this on a machine you care about.
