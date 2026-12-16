@@ -316,6 +316,8 @@ jobs:
 
       - name: Collect release files into dist
         shell: pwsh
+        env:
+          VERSION: ${{ needs.track-and-adapt.outputs.version }}
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force dist | Out-Null
@@ -337,13 +339,19 @@ jobs:
               if ($found) { $candidates = @($found.FullName) }
             }
             if (-not $candidates) { throw "Build output $name not found anywhere" }
-            Copy-Item $candidates[0] "dist\$name" -Force
-            Write-Host "dist\$name <- $($candidates[0])"
+            # Loader.efi ships renamed as boot64.efi in releases.
+            $destName = if ($name -eq "Loader.efi") { "boot64.efi" } else { $name }
+            Copy-Item $candidates[0] "dist\$destName" -Force
+            Write-Host "dist\$destName <- $($candidates[0])"
           }
           $hashes = Get-ChildItem dist -File | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
           }
           $hashes | Out-File -FilePath dist\SHA256SUMS.txt -Encoding ascii
+          # Bundle every release file into one zip, shipped alongside the
+          # individual assets in every release.
+          $zipName = "EfiGuard-v$env:VERSION.zip"
+          Compress-Archive -Path dist\* -DestinationPath "dist\$zipName" -Force
           Get-ChildItem dist | Format-Table Name, Length
 
       - name: Compose release notes
@@ -362,8 +370,10 @@ jobs:
           - Commit: $env:COMMIT_SHA
           - Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-          Files: ``EfiGuardDxe.efi``, ``Loader.efi``, ``EfiDSEFix.exe``,
-          ``SignatureScanner.exe`` (report-only signature checker), ``SHA256SUMS.txt``.
+          Files: ``EfiGuardDxe.efi``, ``boot64.efi`` (the loader, formerly
+          ``Loader.efi``), ``EfiDSEFix.exe``, ``SignatureScanner.exe``
+          (report-only signature checker), ``SHA256SUMS.txt``, and
+          ``EfiGuard-v$env:VERSION.zip`` containing all of them.
           Signature adaptations, if any, are in the auto-update commit; review
           them before booting this on a machine you care about.
 
