@@ -98,6 +98,24 @@ jobs:
           OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
         run: python scripts/ci_offset_updater.py
 
+      - name: Build and run SignatureScanner (report-only)
+        run: |
+          g++ -std=c++17 -O2 -o SignatureScanner \
+            tools/SignatureScanner/SignatureScanner.cpp
+          set +e
+          ./SignatureScanner --markdown > signature_scan.md
+          code=$?
+          set -e
+          cat signature_scan.md
+          echo "SignatureScanner exit code: $code (0 ok, 2 broken, 3 no samples)"
+
+      - name: Upload signature scan report
+        uses: actions/upload-artifact@v4
+        with:
+          name: signature-scan
+          path: signature_scan.md
+          if-no-files-found: ignore
+
       - name: Read signature-check result
         id: result
         run: |
@@ -161,7 +179,8 @@ jobs:
           # CI scratch. (An exclude pathspec naming an ignored file makes
           # git add exit 1, so do not use ':(exclude)ci_result.json' here.)
           git add -A
-          git reset -q HEAD -- samples symbols ci_result.json dist || true
+          git reset -q HEAD -- samples symbols ci_result.json dist \
+            signature_scan.md SignatureScanner || true
           if git diff --cached --quiet; then
             echo "Nothing new to commit (upstream merge commit only)."
           else
@@ -198,6 +217,13 @@ jobs:
           ref: ${{ needs.track-and-adapt.outputs.commit_sha }}
           submodules: recursive
           path: EfiGuardPkg
+
+      - name: Download signature scan report
+        uses: actions/download-artifact@v4
+        with:
+          name: signature-scan
+          path: scan
+        continue-on-error: true
 
       - name: Set up Python (EDK2 BaseTools)
         uses: actions/setup-python@v5
@@ -280,17 +306,27 @@ jobs:
           msbuild EfiGuardPkg\EfiGuard.sln /p:Configuration=Release /p:Platform=x64 /m /v:m
           if ($LASTEXITCODE -ne 0) { throw "MSBuild failed with exit code $LASTEXITCODE" }
 
+      - name: Build SignatureScanner.exe
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++17 /EHsc /O2 `
+            EfiGuardPkg\tools\SignatureScanner\SignatureScanner.cpp `
+            /Fe:SignatureScanner.exe
+          if ($LASTEXITCODE -ne 0) { throw "SignatureScanner build failed" }
+
       - name: Collect release files into dist
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force dist | Out-Null
-          $wanted = @("EfiGuardDxe.efi", "Loader.efi", "EfiDSEFix.exe")
+          $wanted = @("EfiGuardDxe.efi", "Loader.efi", "EfiDSEFix.exe",
+                      "SignatureScanner.exe")
           foreach ($name in $wanted) {
             # Force an array: with exactly one match the pipeline unwraps
             # to a scalar string and $candidates[0] is its first character
             # (run #7 tried to copy 'D:\a\EfiGuard\EfiGuard\e').
             $candidates = @(@(
+              ".\$name",
               "edk2\Build\EfiGuard\RELEASE_$env:EDK2_TOOLCHAIN\X64\$name",
               "EfiGuardPkg\x64\Release\$name",
               "EfiGuardPkg\Application\EfiDSEFix\bin\$name"
@@ -310,6 +346,37 @@ jobs:
           $hashes | Out-File -FilePath dist\SHA256SUMS.txt -Encoding ascii
           Get-ChildItem dist | Format-Table Name, Length
 
+      - name: Compose release notes
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.track-and-adapt.outputs.version }}
+          WINDOWS_BUILD: ${{ needs.track-and-adapt.outputs.windows_build }}
+          COMMIT_SHA: ${{ needs.track-and-adapt.outputs.commit_sha }}
+        run: |
+          $build = if ($env:WINDOWS_BUILD) { $env:WINDOWS_BUILD } else { "not recorded" }
+          $notes = @"
+          Automated build of EfiGuard **v$env:VERSION**.
+
+          - Upstream: merged ``Mattiwatti/EfiGuard`` master (see commit history)
+          - Windows build checked: ``$build``
+          - Commit: $env:COMMIT_SHA
+          - Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          Files: ``EfiGuardDxe.efi``, ``Loader.efi``, ``EfiDSEFix.exe``,
+          ``SignatureScanner.exe`` (report-only signature checker), ``SHA256SUMS.txt``.
+          Signature adaptations, if any, are in the auto-update commit; review
+          them before booting this on a machine you care about.
+
+          ### Signature scan
+          "@
+          if (Test-Path scan\signature_scan.md) {
+            $notes += "`n" + (Get-Content scan\signature_scan.md -Raw)
+          } else {
+            $notes += "`nNo signature scan report was produced this run.`n"
+          }
+          $notes | Out-File -FilePath release_notes.md -Encoding utf8
+          Get-Content release_notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -317,14 +384,4 @@ jobs:
           name: EfiGuard v${{ needs.track-and-adapt.outputs.version }} (auto-${{ github.run_number }})
           fail_on_unmatched_files: true
           files: dist/*
-          body: |
-            Automated build of EfiGuard **v${{ needs.track-and-adapt.outputs.version }}**.
-
-            - Upstream: merged `Mattiwatti/EfiGuard` master (see commit history)
-            - Windows build checked: `${{ needs.track-and-adapt.outputs.windows_build || 'not recorded' }}`
-            - Commit: ${{ needs.track-and-adapt.outputs.commit_sha }}
-            - Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-            Files: `EfiGuardDxe.efi`, `Loader.efi`, `EfiDSEFix.exe`, `SHA256SUMS.txt`.
-            Signature adaptations, if any, are in the auto-update commit; review
-            them before booting this on a machine you care about.
+          body_path: release_notes.md
