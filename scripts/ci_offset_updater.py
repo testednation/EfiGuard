@@ -776,8 +776,12 @@ def main() -> int:
     last_build = ""
     if LAST_BUILD_FILE.exists():
         last_build = LAST_BUILD_FILE.read_text(encoding="utf-8").strip()
+    # A new Windows build counts as an update even when the UUP set
+    # yielded no boot/kernel samples (cumulative sets usually omit
+    # them): signatures are then reported unchecked, as in previous
+    # releases, instead of the new build being silently ignored daily.
     new_windows_build = bool(
-        windows_build and samples and windows_build != last_build)
+        windows_build and windows_build != last_build)
     if windows_build:
         log(f"Windows build checked: {windows_build} "
             f"(previously recorded: {last_build or 'none'}; "
