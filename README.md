@@ -104,3 +104,18 @@ A big picture overview of the final EfiGuard boot flow is shown in the diagram a
 
 # License
 EfiGuard is licensed under the GPLv3. Files in the `EfiGuardDxe/Zydis` submodule are licensed under the MIT license.
+
+<!-- latest-release:start -->
+## Latest release: EfiGuard v1.8 (auto-12)
+
+Released 2026-12-18. [Release notes](https://gitlab.com/ibay770/efiguard/-/releases/v1.8)
+
+Downloads:
+- [SignatureScanner.exe](https://gitlab.com/api/v4/projects/90404458/packages/generic/efiguard/1.8/SignatureScanner.exe)
+- [SHA256SUMS.txt](https://gitlab.com/api/v4/projects/90404458/packages/generic/efiguard/1.8/SHA256SUMS.txt)
+- [EfiGuardDxe.efi](https://gitlab.com/api/v4/projects/90404458/packages/generic/efiguard/1.8/EfiGuardDxe.efi)
+- [EfiGuard-v1.8.zip](https://gitlab.com/api/v4/projects/90404458/packages/generic/efiguard/1.8/EfiGuard-v1.8.zip)
+- [EfiDSEFix.exe](https://gitlab.com/api/v4/projects/90404458/packages/generic/efiguard/1.8/EfiDSEFix.exe)
+- [boot64.efi](https://gitlab.com/api/v4/projects/90404458/packages/generic/efiguard/1.8/boot64.efi)
+
+<!-- latest-release:end -->
