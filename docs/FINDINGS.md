@@ -2,7 +2,7 @@
 
 Latest findings per release of [testednation/EfiGuard](https://github.com/testednation/EfiGuard),
 plus where the signature checks and BSOD-related code live. Updated
-2026-12-16. Line numbers are against `master` at the v1.6 update and will
+2026-12-17. Line numbers are against `master` at the v1.7 update and will
 drift as upstream merges land.
 
 ## Releases
@@ -61,12 +61,50 @@ drift as upstream merges land.
 - The v1.6 release notes carry the scan table; samples were again
   absent for 26320.10270, so all 8 report "unchecked (no sample)".
 
-### v1.7 — release packaging (2026-12-16)
+### v1.7 — release packaging (run #10, 2026-12-16)
 
+- Published: <https://github.com/testednation/EfiGuard/releases/tag/v1.7>
+  Run #10 succeeded (4m 26s). Release files: `EfiGuardDxe.efi`,
+  `boot64.efi`, `EfiDSEFix.exe`, `SignatureScanner.exe`,
+  `SHA256SUMS.txt`, and `EfiGuard-v1.7.zip`. Windows build checked:
+  Insider **26320.10270**; all 8 signatures again "unchecked (no
+  sample)" — the UUP set yielded no boot/kernel binaries.
 - `Loader.efi` now ships renamed as **`boot64.efi`** in releases.
 - Every release also ships **`EfiGuard-v<version>.zip`** containing all
   release files, alongside the individual assets. Both are workflow
   defaults from v1.7 on.
+- DSE bypass is on by default, confirmed 2026-12-16: driver default is
+  `DSE_DISABLE_SETVARIABLE_HOOK` (`EfiGuardDxe.c:45`) and the loader
+  menu defaults to `[1] Runtime SetVariable hook` on ENTER. No change
+  was needed.
+
+### v1.8 — new Insider build (2026-12-17)
+
+- Published: <https://github.com/testednation/EfiGuard/releases/tag/v1.8>
+  Windows build checked: Insider **26340.10280**. Release files follow
+  the v1.7 packaging defaults (`boot64.efi`, `EfiGuard-v1.8.zip`,
+  scanner, scan table). All 8 signatures again "unchecked (no
+  sample)" — the UUP set yielded no boot/kernel binaries.
+- Finding: the scheduled run initially skipped the new build silently.
+  The "new build" trigger required samples, but UUP cumulative sets
+  never yield boot/kernel binaries, so a new Insider build alone did
+  not trigger a release. Fixed in the updater script and re-ran; a new
+  checked build now triggers adapt/bump/release even when signatures
+  can only be reported unchecked.
+
+### v1.9 — new Insider build (2026-12-19)
+
+- Published: <https://github.com/testednation/EfiGuard/releases/tag/v1.9>
+  Windows build checked: **29728.1002** (Experimental Future
+  Platforms). Scheduled run succeeded unaided — the v1.8 trigger fix
+  works. All 8 signatures again "unchecked (no sample)".
+
+### Related project — NoMoreBugCheck (separate, not part of EfiGuard)
+
+- `ibay770/NoMoreBugCheck` is a separate project, recorded here only so
+  the relationship is clear next to the BSOD locations below. It is not
+  part of EfiGuard, is not built or released by this fork's CI, and its
+  functionality was not folded into EfiGuard (asked 2026-12-17).
 
 ### Standing rules
 
